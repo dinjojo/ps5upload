@@ -133,6 +133,9 @@ const PIECE_MAX_ATTEMPTS: u32 = 512;
 /// slow mirror, but a wedged connection must not hang the console's fetch
 /// (BGFT gives up long before an unbounded wait would return).
 const PIECE_TIMEOUT: Duration = Duration::from_secs(120);
+/// No bytes for this long and the read is a stall: its connection is dropped and the link renewed,
+/// as Debrid Manager does (its watchdog is 30 s). A moving read never trips it.
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn env_u64(key: &str, default: u64, min: u64, max: u64) -> u64 {
     std::env::var(key)
@@ -412,6 +415,8 @@ pub struct RemoteSource {
     /// The link in use: replaced by a renewed one.
     url: Mutex<String>,
     renewer: Option<LinkRenewer>,
+    /// How long a read may go without bytes before it counts as a stall.
+    stall_timeout: Duration,
     total_size: u64,
     /// What the probe said identifies this revision of the file.
     validators: OriginValidators,
@@ -549,6 +554,8 @@ enum FetchErr {
     OriginChanged,
     /// The link stopped giving the file, without evidence that the file changed.
     Trouble(LinkTrouble),
+    /// No bytes arrived for `STALL_TIMEOUT`.
+    Stalled,
     Other(String),
 }
 
@@ -568,6 +575,7 @@ impl std::fmt::Display for FetchErr {
             ),
             FetchErr::OriginChanged => write!(f, "{ORIGIN_CHANGED}"),
             FetchErr::Trouble(t) => write!(f, "{t}"),
+            FetchErr::Stalled => write!(f, "no bytes for {}s", STALL_TIMEOUT.as_secs()),
             FetchErr::Other(m) => write!(f, "{m}"),
         }
     }
@@ -1056,6 +1064,12 @@ impl RemoteSource {
         Self {
             url: Mutex::new(url),
             renewer: None,
+            stall_timeout: Duration::from_millis(env_u64(
+                "PS5UPLOAD_URL_STALL_MS",
+                STALL_TIMEOUT.as_millis() as u64,
+                1_000,
+                600_000,
+            )),
             total_size,
             validators: OriginValidators::default(),
             validator_honoured: std::sync::atomic::AtomicBool::new(false),
@@ -1764,7 +1778,8 @@ impl RemoteSource {
     /// time to first byte. TTFB is split out because it separates an origin
     /// that is slow to ANSWER from one that is slow to SEND: the first points
     /// at per-request throttling or cold storage, the second at bandwidth.
-    /// Reads the range; a refused link is renewed once and the read is tried again on the new one.
+    /// Reads the range; a refused or stalled link is renewed once and the read is tried again on the
+    /// new one.
     fn read_into(
         &self,
         agent: &ureq::Agent,
@@ -1773,7 +1788,9 @@ impl RemoteSource {
         dst: &mut [u8],
     ) -> Result<(u64, Duration), FetchErr> {
         match self.read_into_once(agent, start, end, dst) {
-            Err(FetchErr::Trouble(LinkTrouble::Refused(_))) if self.renew_link() => {
+            Err(FetchErr::Trouble(LinkTrouble::Refused(_)) | FetchErr::Stalled)
+                if self.renew_link() =>
+            {
                 self.read_into_once(agent, start, end, dst)
             }
             other => other,
@@ -1822,8 +1839,14 @@ impl RemoteSource {
             request = request.header("If-Range", v);
         }
         let resp = request
+            .config()
+            .timeout_per_read(Some(self.stall_timeout))
+            .build()
             .call()
-            .map_err(|e| FetchErr::Other(format!("{e}")))?;
+            .map_err(|e| match e {
+                ureq::Error::Timeout(_) => FetchErr::Stalled,
+                e => FetchErr::Other(format!("{e}")),
+            })?;
         let ttfb = started.elapsed();
         let header = |name: &str| {
             resp.headers()
@@ -1897,7 +1920,11 @@ impl RemoteSource {
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) => {
                     if filled == 0 {
-                        return Err(FetchErr::Other(format!("{e}")));
+                        return Err(if e.kind() == std::io::ErrorKind::TimedOut {
+                            FetchErr::Stalled
+                        } else {
+                            FetchErr::Other(format!("{e}"))
+                        });
                     }
                     // Partial progress is still progress; let the retry loop
                     // ask for the tail instead of discarding what arrived.
@@ -3008,6 +3035,55 @@ pub(crate) mod origin_tests {
             .with_renewer(Arc::new(|| Err("TorBox is signed out.".to_string())));
         src.read_range(0, 15).expect_err("refused");
         assert_eq!(src.link_trouble(), Some(LinkTrouble::Refused(403)));
+    }
+
+    /// A link that sends nothing is a stall: it is cut after the stall timeout, renewed, and the read
+    /// goes on over the new link. Without the watchdog this waits the whole piece timeout, and the
+    /// renewer is never asked.
+    #[test]
+    fn a_stalled_link_is_renewed_and_the_read_goes_on() {
+        let data = test_bytes(16);
+        let served = data.clone();
+        let fresh = spawn_scripted_origin(move |asked| partial(&served, asked, ""));
+        let stuck = spawn_scripted_origin(|_| {
+            std::thread::sleep(Duration::from_secs(10));
+            Vec::new()
+        });
+        let fresh_url = format!("http://{fresh}/g.pkg");
+        let renewals = Arc::new(AtomicUsize::new(0));
+        let counted = renewals.clone();
+        let mut src =
+            source_of(stuck, OriginValidators::default()).with_renewer(Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(fresh_url.clone())
+            }));
+        src.stall_timeout = Duration::from_secs(1);
+        let started = std::time::Instant::now();
+        assert_eq!(src.read_range(0, 15).unwrap(), data[..16].to_vec());
+        assert_eq!(renewals.load(Ordering::SeqCst), 1);
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// A healthy link is never renewed: the watchdog only acts on a read that stops.
+    #[test]
+    fn a_healthy_link_is_not_renewed() {
+        let data = test_bytes(16);
+        let served = data.clone();
+        let origin = spawn_scripted_origin(move |asked| partial(&served, asked, ""));
+        let renewals = Arc::new(AtomicUsize::new(0));
+        let counted = renewals.clone();
+        let mut src =
+            source_of(origin, OriginValidators::default()).with_renewer(Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(String::new())
+            }));
+        src.stall_timeout = Duration::from_secs(1);
+        assert_eq!(src.read_range(0, 15).unwrap(), data[..16].to_vec());
+        assert_eq!(renewals.load(Ordering::SeqCst), 0);
     }
 
     /// `Content-Range: bytes a-b/*` (a total the server does not know) is not another size.
