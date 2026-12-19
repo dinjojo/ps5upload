@@ -4850,9 +4850,25 @@ pub const MAX_INSTALL_SOURCE_LEN: usize = 127;
 /// alias on every range request, so an active one never expires.
 const LINK_ALIAS_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
+/// A TorBox link lasts 3 hours and the console asks for its alias on every range request, so an
+/// alias fetched this long ago gets a new link from TorBox first.
+const TORBOX_LINK_REFRESH: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
+
 struct LinkAlias {
     url: String,
+    /// The TorBox file the link came from, when it did: only those links can be renewed.
+    source: Option<crate::torbox_api::LinkSource>,
+    fetched: std::time::Instant,
     last_used: std::time::Instant,
+}
+
+/// Whether an alias's link is old enough to renew.
+fn link_needs_renewal(
+    source: Option<crate::torbox_api::LinkSource>,
+    fetched: std::time::Instant,
+    now: std::time::Instant,
+) -> bool {
+    source.is_some() && now.duration_since(fetched) >= TORBOX_LINK_REFRESH
 }
 
 fn link_aliases() -> &'static Mutex<HashMap<String, LinkAlias>> {
@@ -4878,17 +4894,43 @@ fn link_alias_id_for(url: &str) -> String {
         id.clone(),
         LinkAlias {
             url: url.to_string(),
+            source: crate::torbox_api::source_of(url),
+            fetched: now,
             last_used: now,
         },
     );
     id
 }
 
+/// The link an alias stands for. A TorBox link past its renewal age is replaced first (a blocking
+/// call to TorBox); when that fails, the old link is answered, and the console retries.
 fn link_alias_target(id: &str) -> Option<String> {
-    let mut map = link_aliases().lock().unwrap_or_else(|e| e.into_inner());
-    let a = map.get_mut(id)?;
-    a.last_used = std::time::Instant::now();
-    Some(a.url.clone())
+    let (url, source) = {
+        let mut map = link_aliases().lock().unwrap_or_else(|e| e.into_inner());
+        let now = std::time::Instant::now();
+        let a = map.get_mut(id)?;
+        a.last_used = now;
+        if !link_needs_renewal(a.source, a.fetched, now) {
+            return Some(a.url.clone());
+        }
+        (a.url.clone(), a.source?)
+    };
+    match crate::torbox_api::fresh_link(source) {
+        Ok(fresh) => {
+            let mut map = link_aliases().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(a) = map.get_mut(id) {
+                a.url = fresh.clone();
+                a.fetched = std::time::Instant::now();
+            }
+            Some(fresh)
+        }
+        Err(message) => {
+            crate::log_warn!(
+                "install: could not renew a TorBox link ({message}); the console gets the old one"
+            );
+            Some(url)
+        }
+    }
 }
 
 /// A short URL the PS5 can be given in place of `url`, or `None` when `url`
@@ -4919,8 +4961,13 @@ pub(crate) fn shorten_for_installer(ps5_addr: &str, url: &str) -> std::io::Resul
 
 /// GET/HEAD /pkg-host/link/{id}.pkg — redirect to the link the alias stands for.
 async fn link_redirect_handler(AxumPath(file): AxumPath<String>) -> Response<Body> {
-    let id = file.strip_suffix(".pkg").unwrap_or(&file);
-    match link_alias_target(id) {
+    let id = file.strip_suffix(".pkg").unwrap_or(&file).to_string();
+    // A renewal calls TorBox, so it runs off the async runtime.
+    let target = tokio::task::spawn_blocking(move || link_alias_target(&id))
+        .await
+        .ok()
+        .flatten();
+    match target {
         Some(url) => Response::builder()
             .status(StatusCode::FOUND)
             .header(header::LOCATION, url)
@@ -5446,6 +5493,32 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
         let b = super::link_alias_id_for(LONG);
         assert_eq!(a, b);
         assert_ne!(a, super::link_alias_id_for(&format!("{LONG}?other=1")));
+    }
+
+    /// A TorBox link is renewed once it is older than two hours (it lasts three), and a link from
+    /// anywhere else is never renewed.
+    #[test]
+    fn a_torbox_link_is_renewed_only_after_two_hours() {
+        use std::time::{Duration, Instant};
+        let torbox = Some(crate::torbox_api::LinkSource {
+            kind: "torrents",
+            item_id: 1,
+            file_id: 0,
+        });
+        let now = Instant::now();
+        let hour = Duration::from_secs(3600);
+        assert!(!super::link_needs_renewal(torbox, now, now));
+        assert!(!super::link_needs_renewal(
+            torbox,
+            now - hour * 2 + Duration::from_secs(60),
+            now
+        ));
+        assert!(super::link_needs_renewal(
+            torbox,
+            now - hour * 2 - Duration::from_secs(60),
+            now
+        ));
+        assert!(!super::link_needs_renewal(None, now - hour * 3, now));
     }
 
     /// Through the real router: the alias answers 302 to the link, and an

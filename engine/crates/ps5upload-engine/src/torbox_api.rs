@@ -43,6 +43,52 @@ const SIGN_IN_PAGE: &str = "https://tor.box/link";
 /// The device code of the sign-in under way. It stays here, never in an answer.
 static PENDING: Mutex<Option<String>> = Mutex::new(None);
 
+/// Where a direct link came from, so the install can ask TorBox for a new one when it is old.
+#[derive(Clone, Copy)]
+pub(crate) struct LinkSource {
+    pub(crate) kind: &'static str,
+    pub(crate) item_id: i64,
+    pub(crate) file_id: i64,
+}
+
+/// The latest direct links handed out, with what each came from. Only the newest few are kept.
+static LINK_SOURCES: Mutex<Vec<(String, LinkSource)>> = Mutex::new(Vec::new());
+const LINK_SOURCES_MAX: usize = 64;
+
+fn remember_source(url: &str, source: LinkSource) {
+    let mut sources = LINK_SOURCES.lock().unwrap_or_else(|e| e.into_inner());
+    if sources.len() >= LINK_SOURCES_MAX {
+        sources.remove(0);
+    }
+    sources.push((url.to_string(), source));
+}
+
+/// The item a direct link came from, when this helper gave it out.
+pub(crate) fn source_of(url: &str) -> Option<LinkSource> {
+    let sources = LINK_SOURCES.lock().unwrap_or_else(|e| e.into_inner());
+    sources
+        .iter()
+        .rev()
+        .find(|(u, _)| u == url)
+        .map(|(_, s)| *s)
+}
+
+/// A new direct link for the same file, from TorBox (blocking; call it off the async runtime).
+pub(crate) fn fresh_link(source: LinkSource) -> Result<String, String> {
+    let dir = data_dir().map_err(|f| f.message)?;
+    let key = saved_key(&dir).ok_or_else(|| signed_out().message)?;
+    let url = request_link(
+        &api_base(),
+        &key,
+        source.kind,
+        source.item_id,
+        source.file_id,
+    )
+    .map_err(|f| f.message)?;
+    remember_source(&url, source);
+    Ok(url)
+}
+
 /// A failed call: the status to answer with, and a sentence for the user.
 #[derive(Debug, PartialEq)]
 struct Failed {
@@ -561,16 +607,36 @@ struct LinkReq {
 }
 
 async fn link_handler(Json(req): Json<LinkReq>) -> Response {
-    if valid_kind(&req.kind).is_none() || req.item_id <= 0 || req.file_id < 0 {
+    let Some((kind, _)) = valid_kind(&req.kind) else {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "kind, item_id and file_id are required",
+        )
+        .into_response();
+    };
+    if req.item_id <= 0 || req.file_id < 0 {
         return json_err(
             StatusCode::BAD_REQUEST,
             "kind, item_id and file_id are required",
         )
         .into_response();
     }
+    let source = LinkSource {
+        kind,
+        item_id: req.item_id,
+        file_id: req.file_id,
+    };
     let result = blocking(move || {
         let key = saved_key(&data_dir()?).ok_or_else(signed_out)?;
-        request_link(&api_base(), &key, &req.kind, req.item_id, req.file_id)
+        let url = request_link(
+            &api_base(),
+            &key,
+            source.kind,
+            source.item_id,
+            source.file_id,
+        )?;
+        remember_source(&url, source);
+        Ok(url)
     })
     .await;
     match result {
