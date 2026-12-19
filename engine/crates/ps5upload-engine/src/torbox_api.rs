@@ -89,6 +89,12 @@ pub(crate) fn fresh_link(source: LinkSource) -> Result<String, String> {
     Ok(url)
 }
 
+/// A renewer for a link this helper gave out, or none for any other link.
+pub(crate) fn renewer_for(url: &str) -> Option<crate::remote_pkg::LinkRenewer> {
+    let source = source_of(url)?;
+    Some(std::sync::Arc::new(move || fresh_link(source)))
+}
+
 /// A failed call: the status to answer with, and a sentence for the user.
 #[derive(Debug, PartialEq)]
 struct Failed {

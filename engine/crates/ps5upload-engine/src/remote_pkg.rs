@@ -403,9 +403,15 @@ pub(crate) fn parse_content_range(value: &str) -> Option<(u64, Option<u64>)> {
     Some((start, total))
 }
 
+/// Gives a new link for the same file when the one in use is refused (a TorBox link expires after
+/// three hours). Blocking: it runs on the read's worker thread.
+pub type LinkRenewer = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
+
 /// A package on an HTTP(S) origin, readable by byte range.
 pub struct RemoteSource {
-    url: String,
+    /// The link in use: replaced by a renewed one.
+    url: Mutex<String>,
+    renewer: Option<LinkRenewer>,
     total_size: u64,
     /// What the probe said identifies this revision of the file.
     validators: OriginValidators,
@@ -1048,7 +1054,8 @@ impl RemoteSource {
             max_windows = max_windows.max(readahead as usize + 3);
         }
         Self {
-            url,
+            url: Mutex::new(url),
+            renewer: None,
             total_size,
             validators: OriginValidators::default(),
             validator_honoured: std::sync::atomic::AtomicBool::new(false),
@@ -1131,6 +1138,17 @@ impl RemoteSource {
     /// Why the link stopped giving the file, when a read gave up on that and none has delivered
     /// since: an expired link or a web page in its place, or no more byte ranges. Not a change of
     /// the file (see [`Self::origin_changed`]).
+    /// The link in use now (a renewed one after a refusal).
+    fn current_url(&self) -> String {
+        self.url.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Asks for a new link when the one in use is refused.
+    pub fn with_renewer(mut self, renewer: LinkRenewer) -> Self {
+        self.renewer = Some(renewer);
+        self
+    }
+
     pub fn link_trouble(&self) -> Option<LinkTrouble> {
         *self.link_trouble.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -1635,7 +1653,7 @@ impl RemoteSource {
                     // Said in the install's own words when it stalls (`link_trouble`).
                     crate::log_info!(
                         "url-install origin {}: {t} (at offset {})",
-                        log_host(&self.url),
+                        log_host(&self.current_url()),
                         start + filled
                     );
                     self.set_link_trouble(Some(t));
@@ -1746,7 +1764,42 @@ impl RemoteSource {
     /// time to first byte. TTFB is split out because it separates an origin
     /// that is slow to ANSWER from one that is slow to SEND: the first points
     /// at per-request throttling or cold storage, the second at bandwidth.
+    /// Reads the range; a refused link is renewed once and the read is tried again on the new one.
     fn read_into(
+        &self,
+        agent: &ureq::Agent,
+        start: u64,
+        end: u64,
+        dst: &mut [u8],
+    ) -> Result<(u64, Duration), FetchErr> {
+        match self.read_into_once(agent, start, end, dst) {
+            Err(FetchErr::Trouble(LinkTrouble::Refused(_))) if self.renew_link() => {
+                self.read_into_once(agent, start, end, dst)
+            }
+            other => other,
+        }
+    }
+
+    /// Asks the renewer for a new link and keeps it; false when there is none or it failed.
+    fn renew_link(&self) -> bool {
+        let Some(renewer) = &self.renewer else {
+            return false;
+        };
+        match renewer() {
+            Ok(url) => {
+                *self.url.lock().unwrap_or_else(|e| e.into_inner()) = url;
+                true
+            }
+            Err(message) => {
+                crate::log_warn!(
+                    "url-install: could not renew the link ({message}); it stays refused"
+                );
+                false
+            }
+        }
+    }
+
+    fn read_into_once(
         &self,
         agent: &ureq::Agent,
         start: u64,
@@ -1759,7 +1812,7 @@ impl RemoteSource {
             .if_range()
             .filter(|_| !self.validator_off.load(Ordering::Relaxed));
         let mut request = agent
-            .get(&self.url)
+            .get(&self.current_url())
             .header("User-Agent", "ps5upload")
             .header("Range", &format!("bytes={start}-{end}"))
             // The file's own bytes: a compressed answer's length and bytes are not the file's,
@@ -1809,7 +1862,7 @@ impl RemoteSource {
             if let Some(t) = got_total.filter(|t| *t != self.total_size) {
                 crate::log_info!(
                     "url-install origin {}: the file looks changed (its size: {t}, not {}) at offset {start}",
-                    log_host(&self.url),
+                    log_host(&self.current_url()),
                     self.total_size
                 );
                 return Err(FetchErr::OriginChanged);
@@ -1832,7 +1885,7 @@ impl RemoteSource {
             crate::log_info!(
                 "url-install origin {}: its answers carry other validators than the first; \
                  only its size and first bytes can tell a change now",
-                log_host(&self.url)
+                log_host(&self.current_url())
             );
         }
         let mut reader = resp.into_body().into_reader();
@@ -1917,7 +1970,7 @@ impl RemoteSource {
                 // What decided it, for a bug report; never the link's path or query.
                 crate::log_info!(
                     "url-install origin {}: the file looks changed ({evidence}) at offset {start}",
-                    log_host(&self.url)
+                    log_host(&self.current_url())
                 );
                 return Err(FetchErr::OriginChanged);
             }
@@ -2931,6 +2984,30 @@ pub(crate) mod origin_tests {
         refuse.store(false, Ordering::SeqCst);
         assert_eq!(src.read_range(0, 15).unwrap(), data[..16].to_vec());
         assert_eq!(src.link_trouble(), None);
+    }
+
+    /// A refused link is renewed once, and the read goes on over the new one.
+    #[test]
+    fn a_refused_link_is_renewed_and_the_read_goes_on() {
+        let data = test_bytes(16);
+        let served = data.clone();
+        let fresh = spawn_scripted_origin(move |asked| partial(&served, asked, ""));
+        let old = spawn_scripted_origin(|_| reply("403 Forbidden", "", b""));
+        let fresh_url = format!("http://{fresh}/g.pkg");
+        let src = source_of(old, OriginValidators::default())
+            .with_renewer(Arc::new(move || Ok(fresh_url.clone())));
+        assert_eq!(src.read_range(0, 15).unwrap(), data[..16].to_vec());
+        assert_eq!(src.link_trouble(), None);
+    }
+
+    /// A refused link that cannot be renewed is still refused, and the reason says so.
+    #[test]
+    fn a_refused_link_stays_refused_when_it_cannot_be_renewed() {
+        let old = spawn_scripted_origin(|_| reply("403 Forbidden", "", b""));
+        let src = source_of(old, OriginValidators::default())
+            .with_renewer(Arc::new(|| Err("TorBox is signed out.".to_string())));
+        src.read_range(0, 15).expect_err("refused");
+        assert_eq!(src.link_trouble(), Some(LinkTrouble::Refused(403)));
     }
 
     /// `Content-Range: bytes a-b/*` (a total the server does not know) is not another size.

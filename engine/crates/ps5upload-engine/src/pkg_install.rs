@@ -3874,18 +3874,21 @@ async fn resolve_remote_source(
     }
     let owned = url.to_string();
     let insecure_tls = req.insecure_tls;
+    let renewer = crate::torbox_api::renewer_for(url);
     // Probe and header-parse are blocking HTTP; keep them off the reactor so
     // concurrent installs for other consoles keep being served.
     let (remote, meta) = tokio::task::spawn_blocking(move || {
         let probe = crate::remote_pkg::RemoteSource::probe_with_options(&owned, insecure_tls)?;
-        let remote = Arc::new(
-            crate::remote_pkg::RemoteSource::new_with_options(
-                owned,
-                probe.total_size,
-                insecure_tls,
-            )
-            .with_validators(probe.validators()),
-        );
+        let mut source = crate::remote_pkg::RemoteSource::new_with_options(
+            owned,
+            probe.total_size,
+            insecure_tls,
+        )
+        .with_validators(probe.validators());
+        if let Some(renewer) = renewer {
+            source = source.with_renewer(renewer);
+        }
+        let remote = Arc::new(source);
         let read_at = |offset: u64, len: u64| -> Option<Vec<u8>> {
             if len == 0 {
                 return Some(Vec::new());
