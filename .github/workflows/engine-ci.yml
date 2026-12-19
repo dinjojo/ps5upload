@@ -807,30 +807,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            targets: x86_64-unknown-linux-gnu
-            target_args: --target x86_64-unknown-linux-gnu
-          # Native arm64 runner — cross-compiling to aarch64 from x86_64
-          # ubuntu-24.04 fails because blake3's NEON SIMD path needs
-          # aarch64-linux-gnu-gcc (not preinstalled, and bringing it in
-          # would mean threading TARGET_CC env vars through every step).
-          # Matches publish.yml's arm64 build leg.
-          - os: ubuntu-24.04-arm
-            targets: aarch64-unknown-linux-gnu
-            target_args: --target aarch64-unknown-linux-gnu
-          # Both macOS targets on one runner, checked by one cargo invocation: they share the
-          # host-side build scripts and proc macros, and one job instead of two takes one of the
-          # 5 concurrent macOS runners this ~30-job workflow queues for. Windows keeps one target
-          # per job: two targets in one run failed there with "can't find crate for `core`".
-          - os: macos-15
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
-            target_args: --target aarch64-apple-darwin --target x86_64-apple-darwin
+          # Windows x64 only: this fork ships only the Windows build.
           - os: windows-2022
             targets: x86_64-pc-windows-msvc
             target_args: --target x86_64-pc-windows-msvc
-          - os: windows-2022
-            targets: aarch64-pc-windows-msvc
-            target_args: --target aarch64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     # The runner's default shell (PowerShell on Windows): under Git Bash, cargo there did not see
@@ -922,7 +902,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        os: [windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -943,7 +923,6 @@ jobs:
       # gated at all while the engine workspace was — six files had
       # quietly drifted by 5.1.1.
       - name: cargo fmt
-        if: matrix.os == 'ubuntu-24.04'
         working-directory: client/src-tauri
         run: cargo fmt --all -- --check
 
@@ -1318,7 +1297,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.scripts == 'true' && '["ubuntu-24.04","macos-15","windows-2022"]' || '["ubuntu-24.04"]') }}
+        os: [windows-2022]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1350,9 +1329,8 @@ jobs:
   coverage:
     name: coverage reports
     # A report, not a gate (pr-gate does not need it): ~35 min of instrumented tests is not worth
-    # holding a runner on every PR, queue entry or push to main. Nightly (the schedule above) and
-    # on a manual run.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # holding a runner on every PR, queue entry or push to main. Nightly only (the schedule above).
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     # `continue-on-error` below does NOT cover the timeout: a job that hits
     # `timeout-minutes` is reported as *cancelled*, which cancels the whole
