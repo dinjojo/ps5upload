@@ -936,12 +936,12 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/tar/inspect"),
     ("POST", "/api/tar/inspect/stream"),
     ("POST", "/api/title-meta/fetch"),
-    ("GET", "/api/torbox/status"),
-    ("POST", "/api/torbox/signin/start"),
-    ("POST", "/api/torbox/signin/poll"),
-    ("POST", "/api/torbox/signout"),
     ("GET", "/api/torbox/library"),
     ("POST", "/api/torbox/link"),
+    ("POST", "/api/torbox/signin/poll"),
+    ("POST", "/api/torbox/signin/start"),
+    ("POST", "/api/torbox/signout"),
+    ("GET", "/api/torbox/status"),
     ("POST", "/api/transfer/7z"),
     ("POST", "/api/transfer/dir"),
     ("POST", "/api/transfer/dir-diff-preview"),
@@ -1174,6 +1174,7 @@ mod tests {
             "pkg_install::host_router",
             "queue_api::router",
             "remote_download::router",
+            "torbox_api::router",
         ]);
         assert_eq!(merged, known);
     }
