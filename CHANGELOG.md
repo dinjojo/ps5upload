@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.48
 
 - **TorBox downloads that stall or drop recover on their own.** A download that sends nothing for 30 seconds, or closes with no data, now gets a fresh link from TorBox and carries on, instead of failing after four tries on the same link.
 - **Choose how a TorBox file is fetched.** The TorBox screen offers "Stream through this computer" (the default) or "The PS5 downloads it".
