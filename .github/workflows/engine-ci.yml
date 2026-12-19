@@ -1709,7 +1709,8 @@ jobs:
   android:
     name: android (apk build)
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    # Off on this fork: the Windows-only release builds no Android, and the fork has no signing secrets.
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
