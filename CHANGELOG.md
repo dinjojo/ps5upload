@@ -6,6 +6,11 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **TorBox downloads that stall or drop recover on their own.** A download that sends nothing for 30 seconds, or closes with no data, now gets a fresh link from TorBox and carries on, instead of failing after four tries on the same link.
+- **Choose how a TorBox file is fetched.** The TorBox screen offers "Stream through this computer" (the default) or "The PS5 downloads it".
+
+## 13.1.47
+
 - **TorBox downloads send the key the way TorBox expects.** A download from TorBox failed with "invalid values" (HTTP 422) because the key went in the header for the download-link request. That request now sends the key as TorBox's `token` setting, in the desktop app and on the PS5. Checked against TorBox's API docs and the unit tests. Not yet tested with a real account or a console download.
 
 ## 13.1.46
