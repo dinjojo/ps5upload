@@ -126,7 +126,7 @@ int torbox_download_args(char *out, size_t cap, const char *url, const char *dir
 
     n = snprintf(out, cap,
                  "{\"url\":\"%s\",\"path\":\"%s\",\"overwrite\":%s,\"insecure\":false,"
-                 "\"connections\":4,\"dns_fallback\":true}",
+                 "\"connections\":8,\"dns_fallback\":true}",
                  url_json, path_json, overwrite ? "true" : "false");
     if (n < 0 || (size_t)n >= cap) {
         out[0] = '\0';

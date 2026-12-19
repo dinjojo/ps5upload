@@ -15,7 +15,7 @@
 
 #include <stddef.h>
 
-/* Builds {"url":..,"path":..,"overwrite":..,"insecure":false,"connections":N,"dns_fallback":true}
+/* Builds {"url":..,"path":..,"overwrite":..,"insecure":false,"connections":8,"dns_fallback":true}
  * into out. `dir` is the folder the file goes in (absolute), `name` the file's name (no slash).
  * Returns the length, or -1 when the link, the folder or the name is refused, or it does not fit
  * (out is then ""). */
