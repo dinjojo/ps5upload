@@ -179,7 +179,7 @@ export default function TorBoxScreen() {
     try {
       const url = await torboxLink(kind, item.id, file.id);
       const result = await pkgLibraryStore(host).getState().installUrl(url, host, {
-        mode: "direct",
+        mode: "stream",
         displayName: file.name,
       });
       setNotice(
