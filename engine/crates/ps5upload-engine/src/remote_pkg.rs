@@ -1778,8 +1778,8 @@ impl RemoteSource {
     /// time to first byte. TTFB is split out because it separates an origin
     /// that is slow to ANSWER from one that is slow to SEND: the first points
     /// at per-request throttling or cold storage, the second at bandwidth.
-    /// Reads the range; a refused or stalled link is renewed once and the read is tried again on the
-    /// new one.
+    /// Reads the range. A read that got no bytes (refused, stalled, or dropped at once) renews the
+    /// link once and is tried again on the new one.
     fn read_into(
         &self,
         agent: &ureq::Agent,
@@ -1787,13 +1787,18 @@ impl RemoteSource {
         end: u64,
         dst: &mut [u8],
     ) -> Result<(u64, Duration), FetchErr> {
-        match self.read_into_once(agent, start, end, dst) {
-            Err(FetchErr::Trouble(LinkTrouble::Refused(_)) | FetchErr::Stalled)
-                if self.renew_link() =>
-            {
-                self.read_into_once(agent, start, end, dst)
-            }
-            other => other,
+        let first = self.read_into_once(agent, start, end, dst);
+        let no_bytes = matches!(
+            first,
+            Ok((0, _))
+                | Err(FetchErr::Trouble(LinkTrouble::Refused(_))
+                    | FetchErr::Stalled
+                    | FetchErr::Other(_))
+        );
+        if no_bytes && self.renew_link() {
+            self.read_into_once(agent, start, end, dst)
+        } else {
+            first
         }
     }
 
@@ -3066,6 +3071,25 @@ pub(crate) mod origin_tests {
             "took {:?}",
             started.elapsed()
         );
+    }
+
+    /// A link that closes at once with no bytes is renewed, not retried to the end on the same link.
+    #[test]
+    fn a_link_that_drops_with_no_bytes_is_renewed() {
+        let data = test_bytes(16);
+        let served = data.clone();
+        let fresh = spawn_scripted_origin(move |asked| partial(&served, asked, ""));
+        let dropped = spawn_scripted_origin(|_| Vec::new());
+        let fresh_url = format!("http://{fresh}/g.pkg");
+        let renewals = Arc::new(AtomicUsize::new(0));
+        let counted = renewals.clone();
+        let src =
+            source_of(dropped, OriginValidators::default()).with_renewer(Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(fresh_url.clone())
+            }));
+        assert_eq!(src.read_range(0, 15).unwrap(), data[..16].to_vec());
+        assert_eq!(renewals.load(Ordering::SeqCst), 1);
     }
 
     /// A healthy link is never renewed: the watchdog only acts on a read that stops.
