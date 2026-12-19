@@ -62,6 +62,8 @@ export default function TorBoxScreen() {
   const [code, setCode] = useState<TorboxSignIn | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [kind, setKind] = useState<TorboxKind>("torrents");
+  // Stream: this computer fetches the file and feeds the PS5 installer. Direct: the PS5 fetches it.
+  const [sendMode, setSendMode] = useState<"stream" | "direct">("stream");
   const [items, setItems] = useState<TorboxItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [openId, setOpenId] = useState<number | null>(null);
@@ -179,7 +181,7 @@ export default function TorBoxScreen() {
     try {
       const url = await torboxLink(kind, item.id, file.id);
       const result = await pkgLibraryStore(host).getState().installUrl(url, host, {
-        mode: "stream",
+        mode: sendMode,
         displayName: file.name,
       });
       setNotice(
@@ -267,6 +269,21 @@ export default function TorBoxScreen() {
 
       {signedIn ? (
         <>
+          <div role="group" aria-label={tr("linkcard.how", "How should it be fetched?")} className="flex flex-wrap gap-2">
+            {(["stream", "direct"] as const).map((m) => (
+              <Button
+                key={m}
+                size="sm"
+                variant={sendMode === m ? "primary" : "secondary"}
+                aria-pressed={sendMode === m}
+                onClick={() => setSendMode(m)}
+              >
+                {m === "stream"
+                  ? tr("linkcard.mode.stream", "Stream through this computer")
+                  : tr("linkcard.mode.direct", "The PS5 downloads it")}
+              </Button>
+            ))}
+          </div>
           <div role="group" aria-label={tr("torbox_kinds", "Kind of download")} className="flex flex-wrap gap-2">
             {KINDS.map((k) => (
               <Button
