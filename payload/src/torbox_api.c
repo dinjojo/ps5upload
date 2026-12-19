@@ -1,6 +1,7 @@
 /* The TorBox API from the PS5 helper: see include/torbox_api.h. */
 #include "torbox_api.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -170,11 +171,14 @@ int torbox_post(const char *path, const char *json_body, const char *key, torbox
     return call("POST", path, key, json_body ? json_body : "{}", out);
 }
 
-int torbox_requestdl_path(char *path, size_t cap, const char *kind, long long item_id, long long file_id) {
+int torbox_requestdl_path(char *path, size_t cap, const char *kind, long long item_id, long long file_id,
+                          const char *key) {
     const char *id_name;
     int n;
-    if (!path || cap == 0 || !kind) return TORBOX_E_ARGS;
+    if (!path || cap == 0 || !kind || !key || !key[0]) return TORBOX_E_ARGS;
     path[0] = '\0';
+    for (const char *p = key; *p; p++)
+        if (!isalnum((unsigned char)*p) && *p != '-' && *p != '_') return TORBOX_E_ARGS;
     if (strcmp(kind, "torrents") == 0)
         id_name = "torrent_id";
     else if (strcmp(kind, "webdl") == 0)
@@ -184,8 +188,8 @@ int torbox_requestdl_path(char *path, size_t cap, const char *kind, long long it
     else
         return TORBOX_E_ARGS;
     if (item_id <= 0 || file_id < 0) return TORBOX_E_ARGS;
-    n = snprintf(path, cap, "%s/requestdl?%s=%lld&file_id=%lld&redirect=false&zip_link=false", kind, id_name,
-                 item_id, file_id);
+    n = snprintf(path, cap, "%s/requestdl?%s=%lld&file_id=%lld&redirect=false&zip_link=false&token=%s", kind,
+                 id_name, item_id, file_id, key);
     if (n < 0 || (size_t)n >= cap) {
         path[0] = '\0';
         return TORBOX_E_ARGS;

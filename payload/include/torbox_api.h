@@ -56,10 +56,11 @@ int torbox_get(const char *path, const char *key, torbox_reply *out);
 /* POST path with a JSON body (for example {"device_code":".."}) and the key header when given. */
 int torbox_post(const char *path, const char *json_body, const char *key, torbox_reply *out);
 
-/* The path of a direct-link request for one file (the answer's data is the link). The key is not in
- * it: send the request with torbox_get(path, key), as the desktop engine does. Returns 0 or a
- * TORBOX_E_*. */
-int torbox_requestdl_path(char *path, size_t cap, const char *kind, long long item_id, long long file_id);
+/* The path of a direct-link request for one file (the answer's data is the link). TorBox takes the key
+ * as the token query parameter for this call only, so the path carries the key: send it with
+ * torbox_get(path, NULL), and wipe the path after use. Returns 0 or a TORBOX_E_*. */
+int torbox_requestdl_path(char *path, size_t cap, const char *kind, long long item_id, long long file_id,
+                          const char *key);
 
 /* Frees a reply's body and wipes it (replies can hold a key or a link). */
 void torbox_reply_free(torbox_reply *r);

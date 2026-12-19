@@ -367,7 +367,9 @@ fn list(base: &str, key: &str, kind: &str, offset: u32) -> Result<Vec<Item>, Fai
     Ok(items.iter().filter_map(item_from).collect())
 }
 
-/// A direct link for one file of an item. The key goes in the header only.
+/// A direct link for one file of an item. TorBox's docs take the key as the `token` query
+/// parameter for this call only, so the key is in this request's URL.
+/// The answer is a CDN link without the key, which is the only thing the download job receives.
 fn request_link(
     base: &str,
     key: &str,
@@ -377,13 +379,12 @@ fn request_link(
 ) -> Result<String, Failed> {
     let (kind, id_name) =
         valid_kind(kind).ok_or_else(|| failed(StatusCode::BAD_REQUEST, "unknown kind"))?;
-    let a = call_get(
-        base,
-        &format!(
-            "{kind}/requestdl?{id_name}={item_id}&file_id={file_id}&redirect=false&zip_link=false"
-        ),
-        Some(key),
-    )?;
+    let req = agent()
+        .get(&format!(
+            "{base}/{kind}/requestdl?{id_name}={item_id}&file_id={file_id}&redirect=false&zip_link=false"
+        ))
+        .query("token", key);
+    let a = send(req.call())?;
     data_of(&a)?
         .as_str()
         .filter(|url| crate::valid_link_url(url))

@@ -108,27 +108,31 @@ static void a_network_failure_is_reported_not_faked(void) {
     script_result = TORBOX_OK;
 }
 
-static void requestdl_path_names_the_item_and_no_key(void) {
+static void requestdl_path_names_the_item_and_the_key_as_token(void) {
     char path[256];
-    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", 77, 3) == TORBOX_OK);
-    CHECK(strcmp(path, "torrents/requestdl?torrent_id=77&file_id=3&redirect=false&zip_link=false") == 0);
-    CHECK(torbox_requestdl_path(path, sizeof path, "webdl", 9, 0) == TORBOX_OK);
-    CHECK(strcmp(path, "webdl/requestdl?web_id=9&file_id=0&redirect=false&zip_link=false") == 0);
-    CHECK(torbox_requestdl_path(path, sizeof path, "usenet", 5, 1) == TORBOX_OK);
-    CHECK(strcmp(path, "usenet/requestdl?usenet_id=5&file_id=1&redirect=false&zip_link=false") == 0);
-    CHECK(torbox_requestdl_path(path, sizeof path, "rd", 5, 1) == TORBOX_E_ARGS);
+    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", 77, 3, "KEY-1") == TORBOX_OK);
+    CHECK(strcmp(path, "torrents/requestdl?torrent_id=77&file_id=3&redirect=false&zip_link=false&token=KEY-1") == 0);
+    CHECK(torbox_requestdl_path(path, sizeof path, "webdl", 9, 0, "KEY-1") == TORBOX_OK);
+    CHECK(strcmp(path, "webdl/requestdl?web_id=9&file_id=0&redirect=false&zip_link=false&token=KEY-1") == 0);
+    CHECK(torbox_requestdl_path(path, sizeof path, "usenet", 5, 1, "KEY-1") == TORBOX_OK);
+    CHECK(strcmp(path, "usenet/requestdl?usenet_id=5&file_id=1&redirect=false&zip_link=false&token=KEY-1") == 0);
+    CHECK(torbox_requestdl_path(path, sizeof path, "rd", 5, 1, "KEY-1") == TORBOX_E_ARGS);
 }
 
-static void requestdl_refuses_bad_ids(void) {
+static void requestdl_refuses_bad_ids_and_keys(void) {
     char path[256];
-    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", 0, 0) == TORBOX_E_ARGS);
-    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", -4, 0) == TORBOX_E_ARGS);
-    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", 4, -1) == TORBOX_E_ARGS);
+    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", 0, 0, "KEY-1") == TORBOX_E_ARGS);
+    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", -4, 0, "KEY-1") == TORBOX_E_ARGS);
+    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", 4, -1, "KEY-1") == TORBOX_E_ARGS);
+    /* A key that could change the query string is refused, not sent. */
+    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", 4, 1, "a&file_id=9") == TORBOX_E_ARGS);
+    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", 4, 1, "") == TORBOX_E_ARGS);
+    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", 4, 1, NULL) == TORBOX_E_ARGS);
 }
 
 static void requestdl_refuses_a_buffer_too_small(void) {
     char path[40];
-    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", 77, 3) == TORBOX_E_ARGS);
+    CHECK(torbox_requestdl_path(path, sizeof path, "torrents", 77, 3, "KEY-1") == TORBOX_E_ARGS);
     CHECK(path[0] == '\0');
 }
 
@@ -172,8 +176,8 @@ int main(void) {
     sign_in_start_sends_no_key();
     post_sends_the_json_body_and_its_length();
     a_network_failure_is_reported_not_faked();
-    requestdl_path_names_the_item_and_no_key();
-    requestdl_refuses_bad_ids();
+    requestdl_path_names_the_item_and_the_key_as_token();
+    requestdl_refuses_bad_ids_and_keys();
     requestdl_refuses_a_buffer_too_small();
     the_host_cannot_be_changed_by_a_caller();
     a_long_path_is_refused_not_truncated();

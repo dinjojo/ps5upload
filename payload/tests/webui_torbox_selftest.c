@@ -216,8 +216,8 @@ static void download_asks_torbox_for_a_link_and_starts_the_job_with_only_that_li
                      "{\"kind\":\"torrents\",\"item_id\":77,\"file_id\":3,\"dir\":\"/data/ps5upload/\","
                      "\"name\":\"f.bin\",\"overwrite\":false}") == 200);
     CHECK(tb_calls == calls_before + 1);
-    CHECK(has(tb_request, "GET /v1/api/torrents/requestdl?torrent_id=77&file_id=3&redirect=false&zip_link=false "));
-    CHECK(has(tb_request, "Authorization: Bearer KEY-XYZ-123\r\n"));
+    CHECK(has(tb_request, "GET /v1/api/torrents/requestdl?torrent_id=77&file_id=3&redirect=false&zip_link=false&token=KEY-XYZ-123 "));
+    CHECK(!has(tb_request, "Authorization:"));
 
     CHECK(job_calls == 1);
     CHECK(job_method_ok);

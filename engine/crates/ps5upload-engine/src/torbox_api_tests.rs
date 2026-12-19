@@ -84,15 +84,6 @@ fn refused(status: u16, body: Value) -> (u16, String) {
     (status, body.to_string())
 }
 
-/// The path part of each logged request (no header), so a key in a URL would show here.
-fn paths(log: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
-    log.lock()
-        .unwrap()
-        .iter()
-        .map(|e| e.split(" auth=").next().unwrap().to_string())
-        .collect()
-}
-
 fn fails_with(r: Result<impl std::fmt::Debug, Failed>, status: StatusCode) -> String {
     let f = r.expect_err("the call should have failed");
     assert_eq!(f.status, status, "{}", f.message);
@@ -263,7 +254,7 @@ fn a_rejected_key_tells_the_user_to_sign_in_again() {
 // ---------- links ----------
 
 #[test]
-fn a_link_is_requested_with_the_key_in_the_header_never_in_the_url() {
+fn a_link_is_requested_with_the_key_as_the_token_parameter_and_no_header() {
     let (base, log) = mock(|path, _| {
         // The item kind picks its id name: a torrent is not a web download.
         if path.starts_with("/torrents/requestdl?torrent_id=77&file_id=3&") {
@@ -282,14 +273,15 @@ fn a_link_is_requested_with_the_key_in_the_header_never_in_the_url() {
         request_link(&base, KEY, "webdl", 9, 0).unwrap(),
         "https://cdn.example.net/other.pkg?sig=def"
     );
-    for path in paths(&log) {
-        assert!(!path.contains(KEY), "the key leaked into a URL: {path}");
+    let log = log.lock().unwrap().clone();
+    assert_eq!(log.len(), 2);
+    for entry in &log {
+        assert!(
+            entry.contains(&format!("&token={KEY} ")) || entry.contains(&format!("&token={KEY}&")),
+            "the key is not the token parameter: {entry}"
+        );
+        assert!(entry.ends_with("auth="), "a header was sent: {entry}");
     }
-    assert!(log
-        .lock()
-        .unwrap()
-        .iter()
-        .all(|e| e.ends_with(&format!("auth=Bearer {KEY}"))));
 }
 
 #[test]

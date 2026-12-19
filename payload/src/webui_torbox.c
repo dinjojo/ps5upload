@@ -291,7 +291,7 @@ void webui_torbox_library(const char *b, size_t n, uint8_t *out, int fd) {
 }
 
 void webui_torbox_download(const char *b, size_t n, uint8_t *out, int fd) {
-    char kind[16], key[TORBOX_KEY_MAX], path[192], link[TORBOX_URL_MAX], dir[1024], name[256];
+    char kind[16], key[TORBOX_KEY_MAX], path[TORBOX_KEY_MAX + 192], link[TORBOX_URL_MAX], dir[1024], name[256];
     long long item_id = 0, file_id = 0;
     int overwrite = 0, rc;
     torbox_reply r;
@@ -312,12 +312,14 @@ void webui_torbox_download(const char *b, size_t n, uint8_t *out, int fd) {
         reply_error(fd, 400, "overwrite must be true or false");
         return;
     }
-    if (torbox_requestdl_path(path, sizeof path, kind, item_id, file_id) != TORBOX_OK) {
+    if (!need_key(fd, key, sizeof key)) return;
+    if (torbox_requestdl_path(path, sizeof path, kind, item_id, file_id, key) != TORBOX_OK) {
+        crypto_wipe(key, sizeof key);
         reply_error(fd, 400, "That file is not in the TorBox library");
         return;
     }
-    if (!need_key(fd, key, sizeof key)) return;
-    rc = torbox_get(path, key, &r);
+    rc = torbox_get(path, NULL, &r);
+    crypto_wipe(path, sizeof path);
     crypto_wipe(key, sizeof key);
     if (rc != TORBOX_OK) {
         reply_unreachable(fd);
