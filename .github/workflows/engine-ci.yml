@@ -73,7 +73,8 @@ jobs:
       docs: ${{ steps.lanes.outputs.docs }}
       docs_only: ${{ steps.lanes.outputs.docs_only }}
       desktop: ${{ steps.lanes.outputs.desktop }}
-      android: ${{ steps.lanes.outputs.android }}
+      # The Android lane is off on this fork (Windows-only release; no Android signing secrets).
+      android: 'false'
       scripts: ${{ steps.lanes.outputs.scripts }}
       play: ${{ steps.lanes.outputs.play }}
       all: ${{ steps.lanes.outputs.all }}
@@ -1709,8 +1710,7 @@ jobs:
   android:
     name: android (apk build)
     needs: changes
-    # Off on this fork: the Windows-only release builds no Android, and the fork has no signing secrets.
-    if: false
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
