@@ -54,7 +54,7 @@ static void request_text(void) {
     CHECK(strcmp(out,
                  "{\"url\":\"https://cdn.example.net/UP0001.pkg?sig=abc\","
                  "\"path\":\"/data/ps5upload/downloads/UP0001.pkg\","
-                 "\"overwrite\":false,\"insecure\":false,\"connections\":8,\"dns_fallback\":true}") == 0);
+                 "\"overwrite\":false,\"insecure\":false,\"connections\":4,\"dns_fallback\":true}") == 0);
 
     /* overwrite is passed through, and a folder that ends in "/" is joined once. */
     n = torbox_download_args(out, sizeof out, "https://a.example/x.pkg", "/data/ps5upload/", "x.pkg", 1);
