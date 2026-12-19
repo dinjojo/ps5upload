@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.47
 
 - **TorBox downloads send the key the way TorBox expects.** A download from TorBox failed with "invalid values" (HTTP 422) because the key went in the header for the download-link request. That request now sends the key as TorBox's `token` setting, in the desktop app and on the PS5. Checked against TorBox's API docs and the unit tests. Not yet tested with a real account or a console download.
 
